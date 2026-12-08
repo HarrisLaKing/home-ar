@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#FBF8F1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Home AR">
+<title>Home AR · Reading quizzes</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<!--
+  Home AR: read a book, take a short quiz on it, earn points once. A home version of the
+  read-then-quiz idea, built for one family. Every question is ours, checked against the book by a parent.
+  One self-contained file. No account, no ads, no AI service. The only network call is the optional
+  one that sends each finished quiz to the family's own Google Form (set on the grown-ups page).
+  Answers are not stored in this file: each question keeps only a scrambled key, so reading the
+  page source doesn't give the answers away.
+  Names are typed on the tablet and stay on the tablet; no name is in this file.
+-->
+<style>
+:root{
+  --bg:#FBF8F1; --card:#FFFFFF; --ink:#1B2430; --muted:#4A5361; --line:#8A919C;
+  --accent:#0F5E5A; --on-accent:#FFFFFF; --fill:#E8E4DA;
+  --s:20px; --m:28px; --l:52px;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-size:var(--s);line-height:1.4}
+body{min-height:100vh;-webkit-tap-highlight-color:transparent}
+h1,h2,h3,p,ul,ol{margin:0}
+h1,h2{font-size:var(--m);font-weight:700;line-height:1.25}
+h3{font-size:var(--s);font-weight:700}
+button,input,textarea{font:inherit;color:inherit}
+button{touch-action:manipulation;cursor:pointer}
+.screen{display:none;padding:24px 16px;max-width:900px;margin:0 auto}
+.screen.on{display:block}
+.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.stack>*+*{margin-top:16px}
+.bar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:20px}
+.btn{font-size:var(--m);min-height:72px;padding:10px 26px;border-radius:18px;border:3px solid var(--muted);background:var(--card);font-weight:600}
+.btn.go{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+.btn.small{font-size:var(--s);min-height:56px;padding:8px 18px;border-radius:14px}
+.btn:active{transform:translateY(2px)}
+.btn[disabled]{opacity:.45;cursor:default}
+.card{background:var(--card);border:2px solid var(--line);border-radius:20px;padding:20px}
+.muted{color:var(--muted)}
+.big{font-size:var(--l);font-weight:700;line-height:1.15;font-variant-numeric:tabular-nums}
+.mid{font-size:var(--m)}
+.hide{display:none!important}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px}
+.book{display:block;width:100%;text-align:left;background:var(--card);border:3px solid var(--line);border-radius:20px;padding:18px;min-height:150px}
+.book h2{font-size:var(--m)}
+.book .facts{margin-top:10px;color:var(--muted)}
+.book.waiting{border-style:dashed;cursor:default}
+.book .note{margin-top:10px;font-weight:600}
+.pick{display:block;width:100%;text-align:left;font-size:var(--m);min-height:72px;padding:12px 22px;border-radius:18px;border:3px solid var(--line);background:var(--card);font-weight:600}
+.pick[aria-pressed="true"]{border-color:var(--accent);box-shadow:inset 0 0 0 3px var(--accent)}
+.pick[aria-pressed="true"]::before{content:"● ";color:var(--accent)}
+.qtext{font-size:var(--m);font-weight:700;line-height:1.3}
+.marks{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.mark{border:2px solid var(--line);border-radius:14px;padding:8px 12px;font-weight:600}
+.mark.miss{border-style:dashed}
+textarea{width:100%;min-height:160px;border:2px solid var(--line);border-radius:14px;padding:12px;background:var(--card)}
+input[type=text],input[type=number],input[type=password],input[type=url]{border:2px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--card);min-height:52px}
+input[type=number]{width:6em}
+.try{border-top:1px solid var(--line);padding-top:10px}
+.flag{border-left:6px solid var(--accent);padding-left:12px}
+.dot{display:inline-block;min-width:2.2em;padding:2px 8px;border-radius:999px;border:2px solid var(--line);text-align:center;font-weight:700}
+</style>
+</head>
+<body>
+
+<!-- CATALOG: the first screen -->
+<section id="catalog" class="screen on" aria-label="Books">
+  <div class="bar">
+    <div>
+      <h1>Home AR</h1>
+      <p class="muted">Finished a book? Tap it to take its quiz.</p>
+    </div>
+    <div class="row">
+      <button id="mineBtn" class="btn small">My reading</button>
+      <button id="grownBtn" class="btn small">For grown-ups</button>
+    </div>
+  </div>
+  <div id="books" class="grid"></div>
+</section>
+
+<!-- WHO -->
+<section id="who" class="screen" aria-label="Who is taking this?">
+  <div class="bar"><h1 id="whoTitle">Who is taking this quiz?</h1><button class="btn small" data-home>Back to books</button></div>
+  <div id="whoList" class="stack"></div>
+  <p id="whoEmpty" class="card hide">No readers yet. Ask a grown-up to add your name on the grown-ups page.</p>
+</section>
+
+<!-- READY -->
+<section id="ready" class="screen" aria-label="Ready">
+  <div class="bar"><h1 id="readyTitle"></h1><button class="btn small" data-home>Back to books</button></div>
+  <div class="card stack">
+    <p class="mid" id="readyWho"></p>
+    <ul class="stack" style="padding-left:1.2em">
+      <li id="readyCount"></li>
+      <li>Pick the best answer, then tap <b>Next</b>. You can't go back.</li>
+      <li id="readyPass"></li>
+      <li>At the end, one question asks you to tell what happened. It has no points.</li>
+    </ul>
+    <p id="readyAgain" class="flag hide"></p>
+    <button id="startBtn" class="btn go">Start the quiz</button>
+  </div>
+</section>
+
+<!-- QUESTION -->
+<section id="quiz" class="screen" aria-label="Quiz">
+  <div class="bar"><p class="mid" id="qCount"></p><p class="muted" id="qBook"></p></div>
+  <div class="stack">
+    <p class="qtext" id="qText"></p>
+    <div id="qChoices" class="stack"></div>
+    <button id="nextBtn" class="btn go" disabled>Next</button>
+  </div>
+</section>
+
+<!-- RESULT -->
+<section id="result" class="screen" aria-label="Your score">
+  <div class="stack">
+    <h1 id="resHead"></h1>
+    <div class="card stack">
+      <p class="big" id="resScore"></p>
+      <p class="mid" id="resLine"></p>
+      <p id="resPoints" class="mid"></p>
+    </div>
+    <div class="card stack">
+      <h2>Question by question</h2>
+      <div id="resMarks" class="marks"></div>
+      <p class="muted">A dashed box means that one wasn't right. Look back in the book for those parts.</p>
+    </div>
+    <button id="toTellBtn" class="btn go">One more question</button>
+  </div>
+</section>
+
+<!-- TELL -->
+<section id="tell" class="screen" aria-label="Tell me what happened">
+  <div class="stack">
+    <h1>Tell what happened, and why</h1>
+    <p class="mid" id="tellQ"></p>
+    <p class="muted">No points for this one. Write it here, or tell a grown-up out loud.</p>
+    <textarea id="tellBox" aria-label="Your answer"></textarea>
+    <div class="row">
+      <button id="tellSave" class="btn go">I'm done</button>
+      <button id="tellAloud" class="btn">I'll tell a grown-up</button>
+    </div>
+  </div>
+</section>
+
+<!-- MY READING -->
+<section id="mine" class="screen" aria-label="My reading">
+  <div class="bar"><h1 id="mineTitle">My reading</h1><button class="btn small" data-home>Back to books</button></div>
+  <div id="mineBody" class="stack"></div>
+</section>
+
+<!-- GROWN-UPS GATE -->
+<section id="gate" class="screen" aria-label="Grown-ups only">
+  <div class="bar"><h1>For grown-ups</h1><button class="btn small" data-home>Back to books</button></div>
+  <div class="card stack">
+    <p id="gateMsg" class="mid"></p>
+    <input id="pinBox" type="password" inputmode="numeric" autocomplete="off" maxlength="8" aria-label="PIN">
+    <div class="row">
+      <button id="pinGo" class="btn go">Open</button>
+      <button id="pinForgot" class="btn small">Forgot the PIN</button>
+    </div>
+    <p id="gateErr" aria-live="polite"></p>
+  </div>
+</section>
+
+<!-- GROWN-UPS -->
+<section id="grown" class="screen" aria-label="For grown-ups">
+  <div class="bar"><h1>For grown-ups</h1><button class="btn small" data-home>Back to books</button></div>
+  <div class="stack">
+    <p id="pinResetNote" class="card flag hide"></p>
+
+    <div class="card stack">
+      <h2>Readers</h2>
+      <p class="muted">Each reader sees only their own scores. The average counts each book's first try, and the line is 85%. If a reader stays under it, the books are too hard. ZPD is the reading range from a placement test; a reader with no test can start at 2.6 to 3.6 for a 3rd grader.</p>
+      <div id="readerCards" class="stack"></div>
+      <div class="row">
+        <input id="newReader" type="text" maxlength="30" placeholder="Name or Reader 2" aria-label="New reader">
+        <button id="addReader" class="btn small">Add reader</button>
+      </div>
+    </div>
+
+    <div class="card stack">
+      <h2>Quizzes waiting for a check</h2>
+      <p class="muted">A quiz stays locked for children until a grown-up checks every answer against the book. Turn this on to try a locked quiz yourself.</p>
+      <label class="row"><input id="showDrafts" type="checkbox" style="width:28px;height:28px"> Let locked quizzes be taken on this tablet</label>
+      <div id="bookNotes" class="stack muted"></div>
+    </div>
+
+    <div class="card stack">
+      <h2>Send results to your Google Sheet</h2>
+      <p id="sheetLine"></p>
+      <p class="muted">Paste the Form's pre-filled link here. In the link, each answer box should hold its own name: reader, book, attempt, right, total, percent, passed, points, marks, tell, when, id.</p>
+      <input id="formLink" type="url" placeholder="https://docs.google.com/forms/d/e/.../viewform?usp=pp_url&entry...." aria-label="Pre-filled Form link" style="width:100%">
+      <div class="row">
+        <button id="formSave" class="btn small">Save link</button>
+        <button id="sendNow" class="btn small">Send waiting results now</button>
+      </div>
+      <p id="formMsg" aria-live="polite"></p>
+    </div>
+
+    <div class="card stack">
+      <h2>Save a backup</h2>
+      <p class="muted">Everything lives in this tablet's browser. Clearing the browser or a new tablet would lose it, so save a backup file now and then.</p>
+      <div class="row">
+        <button id="saveBtn" class="btn small">Save backup file</button>
+        <button id="loadBtn" class="btn small">Load a backup</button>
+        <input id="loadFile" type="file" accept=".json,application/json" class="hide">
+      </div>
+      <p id="loadMsg" aria-live="polite"></p>
+    </div>
+
+    <div class="card stack">
+      <h2>PIN</h2>
+      <div class="row">
+        <input id="newPin" type="password" inputmode="numeric" maxlength="8" placeholder="New PIN" aria-label="New PIN">
+        <button id="pinChange" class="btn small">Change PIN</button>
+      </div>
+      <p id="pinMsg" aria-live="polite"></p>
+    </div>
+  </div>
+</section>
+
+<!-- BANK:START (written by build_bank.js; answers are scrambled keys, not text) -->
+<script id="bank">
+var BANK = {"salt":"homeAR-1","books":[{"id":"wimpy-kid-1","title":"Diary of a Wimpy Kid","author":"Jeff Kinney","series":"Diary of a Wimpy Kid, book 1","atos":5.2,"interest":"MG","points":3,"words":19784,"numbersChecked":false,"checked":false,"questions":[{"q":"Who gave Greg the book he writes in?","c":["His grandma","His mom","His teacher","Rowley"],"k":"08331fb7"},{"q":"What does Greg's dad want him to do more of?","c":["Babysit Manny","Play sports","Play video games","Practice drums"],"k":"0d08acda"},{"q":"On Halloween, the boys get home and somebody soaks them with water. Who?","c":["A neighbor's sprinkler","Greg's dad","Rodrick","The teenagers from the truck"],"k":"d589e5f4"},{"q":"Greg fails a test after Patty Farrell tells the teacher the map on the wall wasn't covered. What was the test on?","c":["Parts of a plant","Spelling words","State capitals","Times tables"],"k":"3fc0f6c5"},{"q":"What does Greg throw at Patty Farrell during the school play?","c":["Apples","Pieces of cheese","Snowballs","Water balloons"],"k":"67975965"},{"q":"Rowley gets hurt during a game Greg made up. What does he hurt?","c":["His arm","His foot","His hand","His nose"],"k":"3863589c"},{"q":"On Safety Patrol, what does Greg chase the kindergartners with?","c":["A garden hose","A toy snake","A worm on a stick","The Cheese"],"k":"9df2e9ca"},{"q":"What happens to the comic once it runs in the school paper?","c":["It wins a prize","Rodrick steals it","The editor changes it so it isn't funny anymore","The principal bans it"],"k":"d699e092"},{"q":"When the teenagers make Rowley eat the Cheese, how does Greg get out of eating it?","c":["A teacher shows up","He hides in the bathroom","He runs home","He says he's allergic to dairy"],"k":"e71eba23"},{"q":"Who gets voted Class Clown in the yearbook?","c":["Fregley","Greg","Patty Farrell","Rowley"],"k":"9392f54f"}],"tell":"At the end, Greg tells everyone he threw the Cheese away, even though that means he gets the Cheese Touch. What happened, and why do you think he did it?"}]};
+</script>
+<!-- BANK:END -->
+
+<script id="engine">
+// Rules only, no screen code, so test_rules.js can run it in Node.
+var HomeAR = (function(){
+  var RULES = {pass: 0.6, pass20: 0.7, goal: 0.85, keepTries: 2000};
+  var clock = function(){ return new Date(); };
+  function setClock(fn){ clock = fn; }
+  function fnv(s){ var h = 0x811c9dc5; for (var i = 0; i < s.length; i++){ h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return ('0000000' + h.toString(16)).slice(-8); }
+  function key(salt, bookId, qi, text){ return fnv(salt + '|' + bookId + '|' + qi + '|' + text); }
+  function isRight(bank, book, qi, text){ return key(bank.salt, book.id, qi, text) === book.questions[qi].k; }
+  function passMark(total){ return total >= 20 ? RULES.pass20 : RULES.pass; }
+  function needToPass(total){ return Math.ceil(passMark(total) * total - 1e-9); }
+  function r1(x){ return Math.round(x * 10) / 10; }
+  function newState(){ return {v: 1, readers: [], tries: [], pin: null, pinResetOn: null, showDrafts: false, form: null, nextId: 1}; }
+  function upgrade(x){
+    if (!x || x.v !== 1 || !Array.isArray(x.readers) || !Array.isArray(x.tries)) return null;
+    var s = newState(); Object.keys(s).forEach(function(k){ if (x[k] !== undefined) s[k] = x[k]; }); return s;
+  }
+  function addReader(s, label){
+    label = String(label || '').trim().slice(0, 30); if (!label) return null;
+    var r = {id: 'r' + (s.nextId++), label: label, zpdLo: null, zpdHi: null}; s.readers.push(r); return r;
+  }
+  function reader(s, rid){ for (var i = 0; i < s.readers.length; i++) if (s.readers[i].id === rid) return s.readers[i]; return null; }
+  function triesFor(s, rid, bid){ return s.tries.filter(function(t){ return t.rid === rid && (!bid || t.book === bid); }); }
+  function canTake(s, book){ return !!book.checked || !!s.showDrafts; }
+  // Grade a finished quiz. picks[i] is the text of the choice tapped for question i.
+  function grade(bank, book, picks){
+    var marks = book.questions.map(function(q, i){ return isRight(bank, book, i, picks[i]) ? 1 : 0; });
+    var right = marks.reduce(function(a, b){ return a + b; }, 0), total = book.questions.length;
+    return {marks: marks, right: right, total: total, pct: right / total, passed: right >= needToPass(total)};
+  }
+  // Points come once: on the reader's first PASSING try of that book. Retakes score but earn 0.
+  function record(s, bank, rid, book, picks){
+    var g = grade(bank, book, picks), before = triesFor(s, rid, book.id);
+    var passedBefore = before.some(function(t){ return t.passed; });
+    var t = {id: 't' + (s.nextId++), rid: rid, book: book.id, n: before.length + 1, right: g.right, total: g.total,
+      pct: g.pct, passed: g.passed, points: (g.passed && !passedBefore) ? r1(g.pct * book.points) : 0,
+      firstPass: g.passed && !passedBefore, marks: g.marks.join(''), tell: null, when: clock().toISOString(), sent: false};
+    s.tries.push(t); if (s.tries.length > RULES.keepTries) s.tries.shift();
+    return t;
+  }
+  // The average uses each book's FIRST try: that's the read-once check. Retakes after rereading would hide a too-hard book.
+  function summary(s, rid){
+    var mine = triesFor(s, rid), first = {}, passed = {}, pts = 0;
+    mine.forEach(function(t){ if (!first[t.book]) first[t.book] = t; if (t.passed) passed[t.book] = true; pts += t.points; });
+    var firsts = Object.keys(first).map(function(b){ return first[b]; });
+    var avg = firsts.length ? firsts.reduce(function(a, t){ return a + t.pct; }, 0) / firsts.length : null;
+    return {tries: mine.length, books: firsts.length, passedBooks: Object.keys(passed).length, points: r1(pts), avg: avg,
+      atGoal: avg === null ? null : avg >= RULES.goal - 1e-9};
+  }
+  // Read a Google Form pre-filled link whose answer boxes hold their own field names.
+  var FIELDS = ['reader', 'book', 'attempt', 'right', 'total', 'percent', 'passed', 'points', 'marks', 'tell', 'when', 'id'];
+  function parseFormLink(link){
+    var m = String(link || '').trim().match(/^(https:\/\/docs\.google\.com\/forms\/d\/e\/[\w-]+)\/viewform\?(.*)$/);
+    if (!m) return {error: 'That is not a Google Form pre-filled link (it should start https://docs.google.com/forms/d/e/ and contain viewform).'};
+    var map = {}, params = m[2].split('&');
+    params.forEach(function(p){ var kv = p.split('='); if (/^entry\.\d+$/.test(kv[0])) map[decodeURIComponent((kv[1] || '').replace(/\+/g, ' ')).trim().toLowerCase()] = kv[0]; });
+    var missing = FIELDS.filter(function(f){ return !map[f]; });
+    if (missing.length) return {error: 'The link is missing these boxes: ' + missing.join(', ') + '.'};
+    var entry = {}; FIELDS.forEach(function(f){ entry[f] = map[f]; });
+    return {action: m[1] + '/formResponse', entry: entry};
+  }
+  function formBody(form, s, bank, t){
+    var r = reader(s, t.rid), b = bank.books.filter(function(x){ return x.id === t.book; })[0];
+    var v = {reader: r ? r.label : t.rid, book: b ? b.title : t.book, attempt: t.n, right: t.right, total: t.total,
+      percent: Math.round(t.pct * 100), passed: t.passed ? 'yes' : 'no', points: t.points, marks: t.marks,
+      tell: t.tell === null ? '' : t.tell, when: t.when, id: t.id};
+    return FIELDS.map(function(f){ return encodeURIComponent(form.entry[f]) + '=' + encodeURIComponent(String(v[f])); }).join('&');
+  }
+  return {RULES: RULES, FIELDS: FIELDS, setClock: setClock, fnv: fnv, key: key, isRight: isRight, passMark: passMark,
+    needToPass: needToPass, newState: newState, upgrade: upgrade, addReader: addReader, reader: reader, triesFor: triesFor,
+    canTake: canTake, grade: grade, record: record, summary: summary, parseFormLink: parseFormLink, formBody: formBody};
+})();
+if (typeof module !== 'undefined') module.exports = HomeAR;
+</script>
+
+<script>
+(function(){
+  var E = HomeAR, KEY = 'homeAR.v1', S = load();
+  function load(){
+    var s = null; try { s = E.upgrade(JSON.parse(localStorage.getItem(KEY))); } catch(e){}
+    s = s || E.newState();
+    // A quiz closed before the last question still gets sent, marked as not answered.
+    var old = Date.now() - 30 * 60000;
+    s.tries.forEach(function(t){ if (t.tell === null && Date.parse(t.when) < old) t.tell = '(not answered)'; });
+    return s;
+  }
+  function save(){ try { localStorage.setItem(KEY, JSON.stringify(S)); } catch(e){} }
+  function $(id){ return document.getElementById(id); }
+  function el(tag, attrs, text){ var e = document.createElement(tag); if (attrs) Object.keys(attrs).forEach(function(k){ e.setAttribute(k, attrs[k]); }); if (text !== undefined) e.textContent = text; return e; }
+  function show(id){ document.querySelectorAll('.screen').forEach(function(x){ x.classList.toggle('on', x.id === id); }); window.scrollTo(0, 0); }
+  function pct(x){ return Math.round(x * 100) + '%'; }
+  function pts(x){ return (Math.round(x * 10) / 10).toFixed(1); }
+  function bookById(id){ return BANK.books.filter(function(b){ return b.id === id; })[0]; }
+  function shuffle(a){ a = a.slice(); for (var i = a.length - 1; i > 0; i--){ var j = Math.floor(Math.random() * (i + 1)), t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
+  var cur = {book: null, rid: null, qi: 0, picks: [], order: [], chosen: null, last: null, mode: 'quiz'};
+
+  // ---- catalog
+  function catalog(){
+    var box = $('books'); box.innerHTML = '';
+    BANK.books.forEach(function(b){
+      var open = E.canTake(S, b), card = el('button', {'class': 'book' + (open ? '' : ' waiting'), 'data-book': b.id});
+      if (!open) card.setAttribute('aria-disabled', 'true');
+      card.appendChild(el('h2', null, b.title));
+      card.appendChild(el('p', {'class': 'muted'}, b.author + (b.series && b.series !== b.title ? ' · ' + b.series : '')));
+      card.appendChild(el('p', {'class': 'facts'}, 'Level ' + b.atos.toFixed(1) + ' · ' + pts(b.points) + ' points · ' + b.questions.length + ' questions'));
+      if (!b.checked) card.appendChild(el('p', {'class': 'note'}, open ? 'Not checked yet: grown-up try only' : 'A grown-up is still checking this quiz'));
+      card.onclick = function(){ if (E.canTake(S, b)) pickReader('quiz', b); };
+      box.appendChild(card);
+    });
+    show('catalog');
+  }
+
+  // ---- who
+  function pickReader(mode, b){
+    cur.mode = mode; cur.book = b || null;
+    $('whoTitle').textContent = mode === 'mine' ? 'Whose reading?' : 'Who is taking this quiz?';
+    var list = $('whoList'); list.innerHTML = '';
+    S.readers.forEach(function(r){ var x = el('button', {'class': 'pick', 'data-reader': r.id}, r.label); x.onclick = function(){ mode === 'mine' ? mine(r.id) : ready(r.id); }; list.appendChild(x); });
+    $('whoEmpty').classList.toggle('hide', S.readers.length > 0);
+    show('who');
+  }
+
+  // ---- ready
+  function ready(rid){
+    var b = cur.book, r = E.reader(S, rid), n = b.questions.length, before = E.triesFor(S, rid, b.id);
+    cur.rid = rid;
+    $('readyTitle').textContent = b.title;
+    $('readyWho').textContent = 'Reader: ' + r.label;
+    $('readyCount').textContent = n + ' questions, one at a time.';
+    $('readyPass').textContent = 'Get ' + E.needToPass(n) + ' or more right to pass.';
+    var again = $('readyAgain'), passed = before.some(function(t){ return t.passed; });
+    again.classList.toggle('hide', !before.length);
+    if (before.length) again.textContent = passed ? 'You already passed this one. You can take it again for practice; the points came the first time.' : 'This is another try. Reread the parts you weren\'t sure of first. Passing this time still earns the points.';
+    show('ready');
+  }
+  function start(){ cur.qi = 0; cur.picks = []; question(); }
+
+  // ---- question
+  function question(){
+    var b = cur.book, q = b.questions[cur.qi];
+    cur.chosen = null; cur.order = shuffle(q.c);
+    $('qCount').textContent = 'Question ' + (cur.qi + 1) + ' of ' + b.questions.length;
+    $('qBook').textContent = b.title;
+    $('qText').textContent = q.q;
+    var box = $('qChoices'); box.innerHTML = '';
+    cur.order.forEach(function(text, i){
+      var x = el('button', {'class': 'pick', 'aria-pressed': 'false', 'data-choice': String(i)}, text);
+      x.onclick = function(){ cur.chosen = text; box.querySelectorAll('.pick').forEach(function(y){ y.setAttribute('aria-pressed', y === x ? 'true' : 'false'); }); $('nextBtn').disabled = false; };
+      box.appendChild(x);
+    });
+    $('nextBtn').disabled = true;
+    $('nextBtn').textContent = cur.qi === b.questions.length - 1 ? 'Finish' : 'Next';
+    show('quiz');
+  }
+  function next(){
+    if (cur.chosen === null) return;
+    cur.picks.push(cur.chosen); cur.qi++;
+    if (cur.qi < cur.book.questions.length) return question();
+    cur.last = E.record(S, BANK, cur.rid, cur.book, cur.picks); save(); result();
+  }
+
+  // ---- result
+  function result(){
+    var t = cur.last, b = cur.book;
+    $('resHead').textContent = t.passed ? 'You passed!' : 'Not this time';
+    $('resScore').textContent = t.right + ' of ' + t.total + ' right · ' + pct(t.pct);
+    $('resLine').textContent = t.passed ? 'Nice reading.' : 'You need ' + E.needToPass(t.total) + ' to pass. Reread the parts you weren\'t sure of, then try again. Missing one never lowers your level.';
+    $('resPoints').textContent = t.firstPass ? 'You earned ' + pts(t.points) + ' points.' : (t.passed ? 'No new points: they came on your first pass.' : 'Points come when you pass.');
+    var box = $('resMarks'); box.innerHTML = '';
+    t.marks.split('').forEach(function(m, i){ box.appendChild(el('div', {'class': 'mark' + (m === '1' ? '' : ' miss')}, (i + 1) + ': ' + (m === '1' ? '✓ right' : '✗ not right'))); });
+    show('result');
+  }
+
+  // ---- tell
+  function tell(){ $('tellQ').textContent = cur.book.tell; $('tellBox').value = ''; show('tell'); }
+  function tellDone(aloud){
+    var t = cur.last, v = $('tellBox').value.trim();
+    t.tell = aloud ? '(will tell a grown-up out loud)' : (v || '(left blank)');
+    save(); flush(); catalog();
+  }
+
+  // ---- my reading
+  function mine(rid){
+    var r = E.reader(S, rid), sm = E.summary(S, rid), body = $('mineBody'); body.innerHTML = '';
+    $('mineTitle').textContent = r.label + ': my reading';
+    var top = el('div', {'class': 'card stack'});
+    top.appendChild(el('p', {'class': 'big'}, pts(sm.points) + ' points'));
+    top.appendChild(el('p', {'class': 'mid'}, sm.passedBooks + (sm.passedBooks === 1 ? ' book passed' : ' books passed')));
+    if (sm.avg !== null) top.appendChild(el('p', {'class': 'mid'}, 'First-try average: ' + pct(sm.avg) + (sm.atGoal ? ' (at or above the 85% goal)' : ' (the goal is 85%)')));
+    body.appendChild(top);
+    var list = el('div', {'class': 'card stack'}); list.appendChild(el('h2', null, 'My quizzes'));
+    var mt = E.triesFor(S, rid);
+    if (!mt.length) list.appendChild(el('p', {'class': 'muted'}, 'No quizzes yet. Finish a book, then pick it on the first screen.'));
+    mt.slice().reverse().forEach(function(t){ var b = bookById(t.book); list.appendChild(el('p', null, (b ? b.title : t.book) + ', try ' + t.n + ': ' + t.right + ' of ' + t.total + (t.passed ? ', passed' : '') + (t.points ? ', +' + pts(t.points) + ' points' : '') + ' · ' + t.when.slice(0, 10))); });
+    body.appendChild(list);
+    show('mine');
+  }
+
+  // ---- grown-ups
+  function gate(){
+    $('pinBox').value = ''; $('gateErr').textContent = '';
+    $('gateMsg').textContent = S.pin ? 'Type the grown-ups PIN.' : 'First time here: choose a PIN of 4 or more digits. Children shouldn\'t know it, because this page shows every reader\'s scores.';
+    $('pinForgot').classList.toggle('hide', !S.pin);
+    show('gate'); $('pinBox').focus();
+  }
+  function pinGo(){
+    var v = $('pinBox').value.trim();
+    if (!S.pin){ if (!/^\d{4,8}$/.test(v)){ $('gateErr').textContent = 'Use 4 to 8 digits.'; return; } S.pin = E.fnv('pin|' + v); save(); return grown(); }
+    if (E.fnv('pin|' + v) === S.pin) return grown();
+    $('gateErr').textContent = 'That PIN isn\'t right.';
+  }
+  function pinForgot(){ S.pin = null; S.pinResetOn = new Date().toISOString(); save(); gate(); }
+  function grown(){
+    var note = $('pinResetNote'); note.classList.toggle('hide', !S.pinResetOn);
+    if (S.pinResetOn) note.textContent = 'The PIN was reset on ' + S.pinResetOn.slice(0, 10) + ' with "Forgot the PIN". If that wasn\'t you, someone else has seen this page.';
+    var cards = $('readerCards'); cards.innerHTML = '';
+    if (!S.readers.length) cards.appendChild(el('p', {'class': 'muted'}, 'No readers yet. Add one below.'));
+    S.readers.forEach(function(r){
+      var sm = E.summary(S, r.id), c = el('div', {'class': 'card stack'});
+      c.appendChild(el('h3', null, r.label));
+      var avgLine = sm.avg === null ? 'No quizzes yet.' : 'First-try average ' + pct(sm.avg) + ' over ' + sm.books + (sm.books === 1 ? ' book' : ' books') + ': ' + (sm.atGoal ? 'at or above the 85% line.' : 'under the 85% line. Try easier books for a while.');
+      c.appendChild(el('p', null, avgLine + ' Points ' + pts(sm.points) + ', ' + sm.passedBooks + ' passed, ' + sm.tries + (sm.tries === 1 ? ' try.' : ' tries.')));
+      var z = el('div', {'class': 'row'});
+      z.appendChild(el('span', null, 'ZPD'));
+      var lo = el('input', {type: 'number', step: '0.1', min: '0', max: '13', 'aria-label': 'ZPD low'}); lo.value = r.zpdLo === null ? '' : r.zpdLo;
+      var hi = el('input', {type: 'number', step: '0.1', min: '0', max: '13', 'aria-label': 'ZPD high'}); hi.value = r.zpdHi === null ? '' : r.zpdHi;
+      function setZ(){ r.zpdLo = lo.value === '' ? null : +lo.value; r.zpdHi = hi.value === '' ? null : +hi.value; save(); }
+      lo.onchange = setZ; hi.onchange = setZ;
+      z.appendChild(lo); z.appendChild(el('span', null, 'to')); z.appendChild(hi);
+      if (r.zpdLo === null) z.appendChild(el('span', {'class': 'muted'}, 'not set'));
+      c.appendChild(z);
+      var mt = E.triesFor(S, r.id);
+      mt.slice().reverse().forEach(function(t){
+        var b = bookById(t.book), item = el('div', {'class': 'try'});
+        item.appendChild(el('p', null, t.when.slice(0, 10) + ' · ' + (b ? b.title : t.book) + ', try ' + t.n + ': ' + t.right + ' of ' + t.total + ' (' + pct(t.pct) + '), ' + (t.passed ? 'passed' : 'not passed') + ', ' + pts(t.points) + ' points'));
+        if (t.tell) item.appendChild(el('p', {'class': 'muted'}, 'Told: ' + t.tell));
+        c.appendChild(item);
+      });
+      var rm = el('button', {'class': 'btn small'}, 'Remove ' + r.label + ' and their quizzes');
+      rm.onclick = function(){ if (rm.dataset.armed){ S.readers = S.readers.filter(function(x){ return x.id !== r.id; }); S.tries = S.tries.filter(function(t){ return t.rid !== r.id; }); save(); grown(); } else { rm.dataset.armed = '1'; rm.textContent = 'Tap again to remove for good'; } };
+      c.appendChild(rm);
+      cards.appendChild(c);
+    });
+    $('showDrafts').checked = !!S.showDrafts;
+    var notes = $('bookNotes'); notes.innerHTML = '';
+    BANK.books.forEach(function(b){ notes.appendChild(el('p', null, b.title + ': ' + (b.checked ? 'checked.' : 'NOT checked against the book yet.') + (b.numbersChecked ? '' : ' Level and points not yet confirmed on arbookfind.'))); });
+    sheetLine();
+    show('grown');
+  }
+  function sheetLine(){
+    var waiting = S.tries.filter(function(t){ return !t.sent && t.tell !== null; }).length;
+    $('sheetLine').textContent = S.form ? 'Connected. ' + (waiting ? waiting + ' result' + (waiting === 1 ? '' : 's') + ' waiting to send (it sends when the tablet is online).' : 'Nothing waiting to send.') : 'Not connected yet. Results are only on this tablet.';
+    $('formLink').value = S.form ? S.form.link : '';
+  }
+
+  // ---- send to the Google Form (no answer comes back from Google, so "sent" means the request left)
+  var sending = false;
+  function flush(){
+    if (!S.form || sending || !navigator.onLine) return;
+    var t = S.tries.filter(function(x){ return !x.sent && x.tell !== null; })[0]; if (!t) return;
+    sending = true;
+    fetch(S.form.action, {method: 'POST', mode: 'no-cors', headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: E.formBody(S.form, S, BANK, t)})
+      .then(function(){ t.sent = true; save(); sending = false; if ($('grown').classList.contains('on')) sheetLine(); flush(); })
+      .catch(function(){ sending = false; });
+  }
+
+  // ---- backup
+  function saveBackup(){
+    var blob = new Blob([JSON.stringify(S, null, 1)], {type: 'application/json'}), a = el('a');
+    a.href = URL.createObjectURL(blob); a.download = 'home-ar-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    $('loadMsg').textContent = 'Backup file saved to Downloads.';
+  }
+  function loadBackup(file){
+    var fr = new FileReader();
+    fr.onload = function(){ try { var x = E.upgrade(JSON.parse(fr.result)); if (!x) throw 0; S = x; save(); $('loadMsg').textContent = 'Backup loaded.'; grown(); } catch(e){ $('loadMsg').textContent = 'That file isn\'t a Home AR backup.'; } };
+    fr.readAsText(file);
+  }
+
+  // ---- wiring
+  document.querySelectorAll('[data-home]').forEach(function(b){ b.onclick = catalog; });
+  $('mineBtn').onclick = function(){ pickReader('mine'); };
+  $('grownBtn').onclick = gate;
+  $('startBtn').onclick = start;
+  $('nextBtn').onclick = next;
+  $('toTellBtn').onclick = tell;
+  $('tellSave').onclick = function(){ tellDone(false); };
+  $('tellAloud').onclick = function(){ tellDone(true); };
+  $('pinGo').onclick = pinGo;
+  $('pinBox').onkeydown = function(e){ if (e.key === 'Enter') pinGo(); };
+  $('pinForgot').onclick = pinForgot;
+  $('addReader').onclick = function(){ if (E.addReader(S, $('newReader').value)){ $('newReader').value = ''; save(); grown(); } };
+  $('showDrafts').onchange = function(){ S.showDrafts = $('showDrafts').checked; save(); };
+  $('formSave').onclick = function(){
+    var v = $('formLink').value.trim();
+    if (!v){ S.form = null; save(); $('formMsg').textContent = 'Disconnected.'; return sheetLine(); }
+    var f = E.parseFormLink(v); if (f.error){ $('formMsg').textContent = f.error; return; }
+    f.link = v; S.form = f; save(); $('formMsg').textContent = 'Saved. Results will go to your Form, then your Sheet.'; sheetLine(); flush();
+  };
+  $('sendNow').onclick = flush;
+  $('saveBtn').onclick = saveBackup;
+  $('loadBtn').onclick = function(){ $('loadFile').click(); };
+  $('loadFile').onchange = function(){ if (this.files[0]) loadBackup(this.files[0]); this.value = ''; };
+  $('pinChange').onclick = function(){ var v = $('newPin').value.trim(); if (!/^\d{4,8}$/.test(v)){ $('pinMsg').textContent = 'Use 4 to 8 digits.'; return; } S.pin = E.fnv('pin|' + v); S.pinResetOn = null; save(); $('newPin').value = ''; $('pinMsg').textContent = 'PIN changed.'; };
+  window.addEventListener('online', flush);
+  window.HomeARApp = {state: function(){ return S; }, current: function(){ return cur; }};
+  catalog(); flush();
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
+})();
+</script>
+</body>
+</html>
