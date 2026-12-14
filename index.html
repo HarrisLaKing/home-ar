@@ -66,6 +66,7 @@ button{touch-action:manipulation;cursor:pointer}
 textarea{width:100%;min-height:160px;border:2px solid var(--line);border-radius:14px;padding:12px;background:var(--card)}
 input[type=text],input[type=number],input[type=password],input[type=url]{border:2px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--card);min-height:52px}
 input[type=number]{width:6em}
+input[data-rpin]{width:8em;max-width:100%}
 .try{border-top:1px solid var(--line);padding-top:10px}
 .flag{border-left:6px solid var(--accent);padding-left:12px}
 .dot{display:inline-block;min-width:2.2em;padding:2px 8px;border-radius:999px;border:2px solid var(--line);text-align:center;font-weight:700}
@@ -93,6 +94,18 @@ input[type=number]{width:6em}
   <div class="bar"><h1 id="whoTitle">Who is taking this quiz?</h1><button class="btn small" data-home>Back to books</button></div>
   <div id="whoList" class="stack"></div>
   <p id="whoEmpty" class="card hide">No readers yet. Ask a grown-up to add your name on the grown-ups page.</p>
+</section>
+
+<!-- READER PIN -->
+<section id="rgate" class="screen" aria-label="Reader PIN">
+  <div class="bar"><h1 id="rgateTitle"></h1><button class="btn small" data-home>Back to books</button></div>
+  <div class="card stack">
+    <p class="mid">Type your PIN.</p>
+    <input id="rpinBox" type="password" inputmode="numeric" autocomplete="off" maxlength="8" aria-label="Your PIN">
+    <button id="rpinGo" class="btn go">Go</button>
+    <p id="rgateErr" aria-live="polite"></p>
+    <p class="muted">Forgot it? Ask a grown-up.</p>
+  </div>
 </section>
 
 <!-- READY -->
@@ -258,6 +271,14 @@ var HomeAR = (function(){
     var r = {id: 'r' + (s.nextId++), label: label, zpdLo: null, zpdHi: null}; s.readers.push(r); return r;
   }
   function reader(s, rid){ for (var i = 0; i < s.readers.length; i++) if (s.readers[i].id === rid) return s.readers[i]; return null; }
+  // A reader's own PIN keeps brothers and sisters out of each other's quizzes. Blank clears it.
+  function setReaderPin(s, rid, v){
+    var r = reader(s, rid); v = String(v === null || v === undefined ? '' : v).trim(); if (!r) return false;
+    if (v === ''){ r.pin = null; return true; }
+    if (!/^\d{4,8}$/.test(v)) return false;
+    r.pin = fnv('rpin|' + r.id + '|' + v); return true;
+  }
+  function readerPinOk(s, rid, v){ var r = reader(s, rid); return !!r && (!r.pin || fnv('rpin|' + r.id + '|' + String(v).trim()) === r.pin); }
   function triesFor(s, rid, bid){ return s.tries.filter(function(t){ return t.rid === rid && (!bid || t.book === bid); }); }
   function canTake(s, book){ return !!book.checked || !!s.showDrafts; }
   // Grade a finished quiz. picks[i] is the text of the choice tapped for question i.
@@ -305,7 +326,7 @@ var HomeAR = (function(){
     return FIELDS.map(function(f){ return encodeURIComponent(form.entry[f]) + '=' + encodeURIComponent(String(v[f])); }).join('&');
   }
   return {RULES: RULES, FIELDS: FIELDS, setClock: setClock, fnv: fnv, key: key, isRight: isRight, passMark: passMark,
-    needToPass: needToPass, newState: newState, upgrade: upgrade, addReader: addReader, reader: reader, triesFor: triesFor,
+    needToPass: needToPass, newState: newState, upgrade: upgrade, addReader: addReader, reader: reader, setReaderPin: setReaderPin, readerPinOk: readerPinOk, triesFor: triesFor,
     canTake: canTake, grade: grade, record: record, summary: summary, parseFormLink: parseFormLink, formBody: formBody};
 })();
 if (typeof module !== 'undefined') module.exports = HomeAR;
@@ -353,9 +374,20 @@ if (typeof module !== 'undefined') module.exports = HomeAR;
     cur.mode = mode; cur.book = b || null;
     $('whoTitle').textContent = mode === 'mine' ? 'Whose reading?' : 'Who is taking this quiz?';
     var list = $('whoList'); list.innerHTML = '';
-    S.readers.forEach(function(r){ var x = el('button', {'class': 'pick', 'data-reader': r.id}, r.label); x.onclick = function(){ mode === 'mine' ? mine(r.id) : ready(r.id); }; list.appendChild(x); });
+    S.readers.forEach(function(r){ var x = el('button', {'class': 'pick', 'data-reader': r.id}, r.label); x.onclick = function(){ r.pin ? readerGate(r.id) : go(r.id); }; list.appendChild(x); });
     $('whoEmpty').classList.toggle('hide', S.readers.length > 0);
     show('who');
+  }
+  function go(rid){ cur.mode === 'mine' ? mine(rid) : ready(rid); }
+  function readerGate(rid){
+    cur.gateRid = rid;
+    $('rgateTitle').textContent = 'Hi, ' + E.reader(S, rid).label + '!';
+    $('rpinBox').value = ''; $('rgateErr').textContent = '';
+    show('rgate'); $('rpinBox').focus();
+  }
+  function rpinGo(){
+    if (E.readerPinOk(S, cur.gateRid, $('rpinBox').value)) return go(cur.gateRid);
+    $('rpinBox').value = ''; $('rgateErr').textContent = 'That PIN isn\'t right. Try again, or ask a grown-up.';
   }
 
   // ---- ready
@@ -467,6 +499,16 @@ if (typeof module !== 'undefined') module.exports = HomeAR;
       z.appendChild(lo); z.appendChild(el('span', null, 'to')); z.appendChild(hi);
       if (r.zpdLo === null) z.appendChild(el('span', {'class': 'muted'}, 'not set'));
       c.appendChild(z);
+      var pr = el('div', {'class': 'row'});
+      pr.appendChild(el('span', null, r.pin ? 'Reader PIN: on' : 'Reader PIN: none'));
+      var pb = el('input', {type: 'password', inputmode: 'numeric', autocomplete: 'off', maxlength: '8', placeholder: 'New PIN', 'aria-label': r.label + ' PIN', 'data-rpin': r.id});
+      var ps = el('button', {'class': 'btn small', 'data-rpinset': r.id}, 'Set PIN');
+      ps.onclick = function(){ if (pb.value.trim() === '' || !E.setReaderPin(S, r.id, pb.value)){ pm.textContent = 'Use 4 to 8 digits.'; return; } save(); grown(); };
+      pr.appendChild(pb); pr.appendChild(ps);
+      if (r.pin){ var pc = el('button', {'class': 'btn small'}, 'Clear PIN'); pc.onclick = function(){ E.setReaderPin(S, r.id, ''); save(); grown(); }; pr.appendChild(pc); }
+      var pm = el('span', {'class': 'muted', 'aria-live': 'polite'});
+      pr.appendChild(pm);
+      c.appendChild(pr);
       var mt = E.triesFor(S, r.id);
       mt.slice().reverse().forEach(function(t){
         var b = bookById(t.book), item = el('div', {'class': 'try'});
@@ -525,6 +567,8 @@ if (typeof module !== 'undefined') module.exports = HomeAR;
   $('tellSave').onclick = function(){ tellDone(false); };
   $('tellAloud').onclick = function(){ tellDone(true); };
   $('pinGo').onclick = pinGo;
+  $('rpinGo').onclick = rpinGo;
+  $('rpinBox').onkeydown = function(e){ if (e.key === 'Enter') rpinGo(); };
   $('pinBox').onkeydown = function(e){ if (e.key === 'Enter') pinGo(); };
   $('pinForgot').onclick = pinForgot;
   $('addReader').onclick = function(){ if (E.addReader(S, $('newReader').value)){ $('newReader').value = ''; save(); grown(); } };
