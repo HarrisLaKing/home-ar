@@ -15,10 +15,12 @@
   Home AR: read a book, take a short quiz on it, earn points once. A home version of the
   read-then-quiz idea, built for one family. Every question is ours, checked against the book by a parent.
   One self-contained file. No account, no ads, no AI service. The only network call is the optional
-  one that sends each finished quiz to the family's own Google Form (set on the grown-ups page).
+  one to the family's own Google Sheet (its web-app link is set on the grown-ups page and kept only
+  in the device's browser): the readers come from its Users tab, and each finished quiz goes to its
+  Results tab, so a reader's scores follow them to any device.
   Answers are not stored in this file: each question keeps only a scrambled key, so reading the
   page source doesn't give the answers away.
-  Names are typed on the tablet and stay on the tablet; no name is in this file.
+  No name and no PIN is in this file.
 -->
 <style>
 :root{
@@ -210,15 +212,15 @@ input[data-rpin]{width:8em;max-width:100%}
     </div>
 
     <div class="card stack">
-      <h2>Send results to your Google Sheet</h2>
+      <h2>Your Google Sheet</h2>
       <p id="sheetLine"></p>
-      <p class="muted">Paste the Form's pre-filled link here. In the link, each answer box should hold its own name: reader, book, attempt, right, total, percent, passed, points, marks, tell, when, id.</p>
-      <input id="formLink" type="url" placeholder="https://docs.google.com/forms/d/e/.../viewform?usp=pp_url&entry...." aria-label="Pre-filled Form link" style="width:100%">
+      <p class="muted" style="overflow-wrap:anywhere">Paste the Sheet's web-app link (it starts https://script.google.com/macros/s/ and ends /exec). Then the readers come from the Sheet's Users tab, every finished quiz goes to its Results tab, and each reader's scores show on every device that has the link. Anyone with this link can see the names and PINs, so keep it on the family's devices only.</p>
+      <input id="sheetLink" type="url" placeholder="https://script.google.com/macros/s/.../exec" aria-label="Sheet web-app link" style="width:100%">
       <div class="row">
-        <button id="formSave" class="btn small">Save link</button>
-        <button id="sendNow" class="btn small">Send waiting results now</button>
+        <button id="sheetSave" class="btn small">Save link</button>
+        <button id="syncNow" class="btn small">Sync now</button>
       </div>
-      <p id="formMsg" aria-live="polite"></p>
+      <p id="sheetMsg" aria-live="polite"></p>
     </div>
 
     <div class="card stack">
@@ -261,10 +263,14 @@ var HomeAR = (function(){
   function passMark(total){ return total >= 20 ? RULES.pass20 : RULES.pass; }
   function needToPass(total){ return Math.ceil(passMark(total) * total - 1e-9); }
   function r1(x){ return Math.round(x * 10) / 10; }
-  function newState(){ return {v: 1, readers: [], tries: [], pin: null, pinResetOn: null, showDrafts: false, form: null, nextId: 1}; }
+  function newState(){ return {v: 1, readers: [], tries: [], pin: null, pinResetOn: null, showDrafts: false, sheet: null, dev: null, nextId: 1}; }
   function upgrade(x){
     if (!x || x.v !== 1 || !Array.isArray(x.readers) || !Array.isArray(x.tries)) return null;
-    var s = newState(); Object.keys(s).forEach(function(k){ if (x[k] !== undefined) s[k] = x[k]; }); return s;
+    var s = newState(); Object.keys(s).forEach(function(k){ if (x[k] !== undefined) s[k] = x[k]; });
+    // Try ids carry this device's own tag, so two devices never send the same id to the Sheet.
+    if (!s.dev) s.dev = Math.random().toString(36).slice(2, 8);
+    s.tries.forEach(function(t){ if (String(t.id).indexOf('-') < 0) t.id = s.dev + '-' + t.id; });
+    return s;
   }
   function addReader(s, label){
     label = String(label || '').trim().slice(0, 30); if (!label) return null;
@@ -300,7 +306,8 @@ var HomeAR = (function(){
   function record(s, bank, rid, book, picks, qs){
     var g = grade(bank, book, picks, qs), before = triesFor(s, rid, book.id);
     var passedBefore = before.some(function(t){ return t.passed; });
-    var t = {id: 't' + (s.nextId++), rid: rid, book: book.id, n: before.length + 1, right: g.right, total: g.total,
+    if (!s.dev) s.dev = Math.random().toString(36).slice(2, 8);
+    var t = {id: s.dev + '-t' + (s.nextId++), rid: rid, book: book.id, n: before.length + 1, right: g.right, total: g.total,
       pct: g.pct, passed: g.passed, points: (g.passed && !passedBefore) ? r1(g.pct * book.points) : 0,
       firstPass: g.passed && !passedBefore, marks: g.marks.join(''), qs: qs ? qs.join(',') : null, tell: null, when: clock().toISOString(), sent: false};
     s.tries.push(t); if (s.tries.length > RULES.keepTries) s.tries.shift();
@@ -315,28 +322,69 @@ var HomeAR = (function(){
     return {tries: mine.length, books: firsts.length, passedBooks: Object.keys(passed).length, points: r1(pts), avg: avg,
       atGoal: avg === null ? null : avg >= RULES.goal - 1e-9};
   }
-  // Read a Google Form pre-filled link whose answer boxes hold their own field names.
-  var FIELDS = ['reader', 'book', 'attempt', 'right', 'total', 'percent', 'passed', 'points', 'marks', 'tell', 'when', 'id'];
-  function parseFormLink(link){
-    var m = String(link || '').trim().match(/^(https:\/\/docs\.google\.com\/forms\/d\/e\/[\w-]+)\/viewform\?(.*)$/);
-    if (!m) return {error: 'That is not a Google Form pre-filled link (it should start https://docs.google.com/forms/d/e/ and contain viewform).'};
-    var map = {}, params = m[2].split('&');
-    params.forEach(function(p){ var kv = p.split('='); if (/^entry\.\d+$/.test(kv[0])) map[decodeURIComponent((kv[1] || '').replace(/\+/g, ' ')).trim().toLowerCase()] = kv[0]; });
-    var missing = FIELDS.filter(function(f){ return !map[f]; });
-    if (missing.length) return {error: 'The link is missing these boxes: ' + missing.join(', ') + '.'};
-    var entry = {}; FIELDS.forEach(function(f){ entry[f] = map[f]; });
-    return {action: m[1] + '/formResponse', entry: entry};
+  // ---- The family's Google Sheet (an Apps Script web app bound to it; see sheet/Code.gs).
+  // Its Users tab (Name, PIN) is the reader list on every device; its Results tab holds every finished
+  // quiz, so points and averages follow each reader from device to device.
+  function parseSheetLink(link){
+    var v = String(link || '').trim();
+    if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(v)) return {error: 'That is not the Sheet\'s web-app link. It starts https://script.google.com/macros/s/ and ends /exec (in Apps Script: Deploy, Manage deployments, copy the Web app URL).'};
+    return {url: v};
   }
-  function formBody(form, s, bank, t){
+  // Same name on every device = same reader. Case and extra spaces don't matter.
+  function normName(n){ return String(n || '').trim().replace(/\s+/g, ' ').toLowerCase(); }
+  function readerId(name){ return 'u-' + normName(name); }
+  // Sheets turns a typed 0218 into 218; put the zeros back.
+  function padPin(p){ p = String(p === null || p === undefined ? '' : p).trim(); return /^\d{1,3}$/.test(p) ? ('0000' + p).slice(-4) : p; }
+  function applyUsers(s, users){
+    (users || []).forEach(function(u){
+      var label = String(u.name || '').trim().replace(/\s+/g, ' ').slice(0, 30); if (!label) return;
+      var id = readerId(label), r = reader(s, id);
+      if (!r){
+        // A reader already on this device under the same name keeps its quizzes.
+        r = s.readers.filter(function(x){ return normName(x.label) === normName(label); })[0];
+        if (r){ var old = r.id; r.id = id; s.tries.forEach(function(t){ if (t.rid === old) t.rid = id; }); }
+        else { r = {id: id, label: label, zpdLo: null, zpdHi: null}; s.readers.push(r); }
+      }
+      r.label = label; r.sheet = true;
+      var pin = padPin(u.pin);
+      if (pin === '') r.pin = null; else if (/^\d{4,8}$/.test(pin)) setReaderPin(s, id, pin);
+    });
+  }
+  // Rows from the Results tab that this device hasn't got yet become tries here too.
+  function applyResults(s, rows){
+    var have = {}; s.tries.forEach(function(t){ have[t.id] = true; });
+    (rows || []).forEach(function(x){
+      var id = String(x.id || ''), rid = x.readerid || (x.reader ? readerId(x.reader) : ''), right = +x.right, total = +x.total;
+      if (!id || have[id] || !rid || !x.bookid || !(total > 0) || !reader(s, rid)) return;
+      have[id] = true;
+      s.tries.push({id: id, rid: rid, book: String(x.bookid), n: +x.attempt || 1, right: right, total: total, pct: right / total,
+        passed: String(x.passed).toLowerCase() === 'yes', points: +x.points || 0, firstPass: false, marks: String(x.marks || ''),
+        qs: x.qs ? String(x.qs) : null, tell: x.tell ? String(x.tell) : '(left blank)', when: String(x.when), sent: true});
+    });
+  }
+  // Put every try in time order and work out again which try came first and which pass earned the points,
+  // so a book passed on one device never earns points a second time on another.
+  function rescore(s, bank){
+    s.tries.sort(function(a, b){ return a.when < b.when ? -1 : a.when > b.when ? 1 : 0; });
+    var seen = {};
+    s.tries.forEach(function(t){
+      var k = t.rid + '|' + t.book, st = seen[k] || (seen[k] = {n: 0, passed: false}), b = bank.books.filter(function(x){ return x.id === t.book; })[0];
+      t.n = ++st.n; t.firstPass = t.passed && !st.passed;
+      if (b) t.points = t.firstPass ? r1(t.pct * b.points) : 0;
+      if (t.passed) st.passed = true;
+    });
+  }
+  var COLS = ['id', 'readerId', 'reader', 'bookId', 'book', 'attempt', 'right', 'total', 'percent', 'passed', 'points', 'marks', 'qs', 'tell', 'when'];
+  function sheetRow(s, bank, t){
     var r = reader(s, t.rid), b = bank.books.filter(function(x){ return x.id === t.book; })[0];
-    var v = {reader: r ? r.label : t.rid, book: b ? b.title : t.book, attempt: t.n, right: t.right, total: t.total,
-      percent: Math.round(t.pct * 100), passed: t.passed ? 'yes' : 'no', points: t.points, marks: t.marks,
-      tell: t.tell === null ? '' : t.tell, when: t.when, id: t.id};
-    return FIELDS.map(function(f){ return encodeURIComponent(form.entry[f]) + '=' + encodeURIComponent(String(v[f])); }).join('&');
+    return {id: t.id, readerId: t.rid, reader: r ? r.label : t.rid, bookId: t.book, book: b ? b.title : t.book, attempt: t.n, right: t.right,
+      total: t.total, percent: Math.round(t.pct * 100), passed: t.passed ? 'yes' : 'no', points: t.points, marks: t.marks, qs: t.qs || '',
+      tell: t.tell === null ? '' : t.tell, when: t.when};
   }
-  return {RULES: RULES, FIELDS: FIELDS, setClock: setClock, fnv: fnv, key: key, isRight: isRight, passMark: passMark,
+  return {RULES: RULES, COLS: COLS, setClock: setClock, fnv: fnv, key: key, isRight: isRight, passMark: passMark,
     needToPass: needToPass, newState: newState, upgrade: upgrade, addReader: addReader, reader: reader, setReaderPin: setReaderPin, readerPinOk: readerPinOk, triesFor: triesFor,
-    canTake: canTake, quizSize: quizSize, draw: draw, grade: grade, record: record, summary: summary, parseFormLink: parseFormLink, formBody: formBody};
+    canTake: canTake, quizSize: quizSize, draw: draw, grade: grade, record: record, summary: summary,
+    parseSheetLink: parseSheetLink, readerId: readerId, padPin: padPin, applyUsers: applyUsers, applyResults: applyResults, rescore: rescore, sheetRow: sheetRow};
 })();
 if (typeof module !== 'undefined') module.exports = HomeAR;
 </script>
@@ -377,6 +425,7 @@ if (typeof module !== 'undefined') module.exports = HomeAR;
       box.appendChild(card);
     });
     show('catalog');
+    if (S.sheet && (!S.sheet.last || Date.now() - Date.parse(S.sheet.last) > 60000)) sync();
   }
 
   // ---- who
@@ -539,18 +588,37 @@ if (typeof module !== 'undefined') module.exports = HomeAR;
   }
   function sheetLine(){
     var waiting = S.tries.filter(function(t){ return !t.sent && t.tell !== null; }).length;
-    $('sheetLine').textContent = S.form ? 'Connected. ' + (waiting ? waiting + ' result' + (waiting === 1 ? '' : 's') + ' waiting to send (it sends when the tablet is online).' : 'Nothing waiting to send.') : 'Not connected yet. Results are only on this tablet.';
-    $('formLink').value = S.form ? S.form.link : '';
+    $('sheetLine').textContent = !S.sheet ? 'Not connected yet. Readers and results are only on this device.'
+      : 'Connected. ' + S.readers.filter(function(r){ return r.sheet; }).length + ' readers from the Users tab. '
+        + (S.sheet.last ? 'Last synced ' + new Date(S.sheet.last).toLocaleString() + '. ' : 'Not synced yet. ')
+        + (waiting ? waiting + ' result' + (waiting === 1 ? '' : 's') + ' waiting to send (it sends when the device is online).' : 'Nothing waiting to send.');
+    $('sheetLink').value = S.sheet ? S.sheet.url : '';
   }
 
-  // ---- send to the Google Form (no answer comes back from Google, so "sent" means the request left)
-  var sending = false;
+  // ---- the Google Sheet. Apps Script answers no preflight, so: plain GET, and POST as text/plain with no
+  // custom headers. A result counts as sent only when the Sheet answers with its id.
+  var syncing = false, sending = false;
+  function redraw(){
+    var on = document.querySelector('.screen.on'); on = on && on.id;
+    if (on === 'grown') grown(); else if (on === 'catalog') catalog(); else if (on === 'who') pickReader(cur.mode, cur.book);
+  }
+  function sync(done){
+    if (!S.sheet || syncing || !navigator.onLine) return done && done(false);
+    syncing = true; var url = S.sheet.url;
+    fetch(url + '?a=read', {redirect: 'follow'}).then(function(r){ return r.json(); }).then(function(x){
+      syncing = false;
+      if (!x || !x.ok || !S.sheet || S.sheet.url !== url) throw 0;
+      E.applyUsers(S, x.users); E.applyResults(S, x.results); E.rescore(S, BANK);
+      S.sheet.last = new Date().toISOString(); save(); redraw(); flush(); if (done) done(true);
+    }).catch(function(){ syncing = false; if ($('grown').classList.contains('on')) $('sheetMsg').textContent = 'Could not reach the Sheet. Check the link, or try again when online.'; if (done) done(false); });
+  }
   function flush(){
-    if (!S.form || sending || !navigator.onLine) return;
+    if (!S.sheet || sending || !navigator.onLine) return;
     var t = S.tries.filter(function(x){ return !x.sent && x.tell !== null; })[0]; if (!t) return;
     sending = true;
-    fetch(S.form.action, {method: 'POST', mode: 'no-cors', headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: E.formBody(S.form, S, BANK, t)})
-      .then(function(){ t.sent = true; save(); sending = false; if ($('grown').classList.contains('on')) sheetLine(); flush(); })
+    fetch(S.sheet.url, {method: 'POST', redirect: 'follow', body: JSON.stringify(E.sheetRow(S, BANK, t))})
+      .then(function(r){ return r.json(); })
+      .then(function(x){ sending = false; if (!x || !x.ok || x.id !== t.id) return; t.sent = true; save(); if ($('grown').classList.contains('on')) sheetLine(); flush(); })
       .catch(function(){ sending = false; });
   }
 
@@ -583,20 +651,21 @@ if (typeof module !== 'undefined') module.exports = HomeAR;
   $('pinForgot').onclick = pinForgot;
   $('addReader').onclick = function(){ if (E.addReader(S, $('newReader').value)){ $('newReader').value = ''; save(); grown(); } };
   $('showDrafts').onchange = function(){ S.showDrafts = $('showDrafts').checked; save(); };
-  $('formSave').onclick = function(){
-    var v = $('formLink').value.trim();
-    if (!v){ S.form = null; save(); $('formMsg').textContent = 'Disconnected.'; return sheetLine(); }
-    var f = E.parseFormLink(v); if (f.error){ $('formMsg').textContent = f.error; return; }
-    f.link = v; S.form = f; save(); $('formMsg').textContent = 'Saved. Results will go to your Form, then your Sheet.'; sheetLine(); flush();
+  $('sheetSave').onclick = function(){
+    var v = $('sheetLink').value.trim();
+    if (!v){ S.sheet = null; save(); $('sheetMsg').textContent = 'Disconnected.'; return sheetLine(); }
+    var f = E.parseSheetLink(v); if (f.error){ $('sheetMsg').textContent = f.error; return; }
+    S.sheet = {url: f.url, last: null}; save(); $('sheetMsg').textContent = 'Saved. Reading the Sheet…'; sheetLine();
+    sync(function(ok){ if (ok) $('sheetMsg').textContent = 'Saved and synced.'; });
   };
-  $('sendNow').onclick = flush;
+  $('syncNow').onclick = function(){ $('sheetMsg').textContent = 'Syncing…'; sync(function(ok){ if (ok) $('sheetMsg').textContent = 'Synced.'; }); };
   $('saveBtn').onclick = saveBackup;
   $('loadBtn').onclick = function(){ $('loadFile').click(); };
   $('loadFile').onchange = function(){ if (this.files[0]) loadBackup(this.files[0]); this.value = ''; };
   $('pinChange').onclick = function(){ var v = $('newPin').value.trim(); if (!/^\d{4,8}$/.test(v)){ $('pinMsg').textContent = 'Use 4 to 8 digits.'; return; } S.pin = E.fnv('pin|' + v); S.pinResetOn = null; save(); $('newPin').value = ''; $('pinMsg').textContent = 'PIN changed.'; };
-  window.addEventListener('online', flush);
+  window.addEventListener('online', function(){ sync(); });
   window.HomeARApp = {state: function(){ return S; }, current: function(){ return cur; }};
-  catalog(); flush();
+  catalog(); sync();
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
 })();
 </script>
