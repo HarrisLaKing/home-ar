@@ -70,6 +70,19 @@ input[type=text],input[type=number],input[type=password],input[type=url]{border:
 input[type=number]{width:6em}
 input[data-rpin]{width:8em;max-width:100%}
 .try{border-top:1px solid var(--line);padding-top:10px}
+details>summary{cursor:pointer;list-style:none;min-height:48px;padding:6px 0}
+details>summary::-webkit-details-marker{display:none}
+details>summary::before{content:"▸ ";font-weight:700}
+details[open]>summary::before{content:"▾ "}
+.reader>summary h3{display:inline;margin:0}
+.reader>summary .muted{display:block;margin-left:1.3em}
+.bookfold{border-top:1px solid var(--line);padding-top:6px}
+.bookfold>summary,.tryfold>summary{font-weight:600}
+.tryfold{margin-left:1.3em}
+.review{padding-left:1.6em;margin:6px 0 10px}
+.review li{margin:0 0 10px}
+.review .rq{font-weight:600}
+.review li.miss{border-left:5px solid var(--accent);padding-left:10px;margin-left:-15px}
 .flag{border-left:6px solid var(--accent);padding-left:12px}
 .dot{display:inline-block;min-width:2.2em;padding:2px 8px;border-radius:999px;border:2px solid var(--line);text-align:center;font-weight:700}
 </style>
@@ -309,9 +322,25 @@ var HomeAR = (function(){
     if (!s.dev) s.dev = Math.random().toString(36).slice(2, 8);
     var t = {id: s.dev + '-t' + (s.nextId++), rid: rid, book: book.id, n: before.length + 1, right: g.right, total: g.total,
       pct: g.pct, passed: g.passed, points: (g.passed && !passedBefore) ? r1(g.pct * book.points) : 0,
-      firstPass: g.passed && !passedBefore, marks: g.marks.join(''), qs: qs ? qs.join(',') : null, tell: null, when: clock().toISOString(), sent: false};
+      firstPass: g.passed && !passedBefore, marks: g.marks.join(''), qs: qs ? qs.join(',') : null, picks: picks.map(function(p, j){ return g.marks[j] ? null : p; }), tell: null, when: clock().toISOString(), sent: false};
     s.tries.push(t); if (s.tries.length > RULES.keepTries) s.tries.shift();
     return t;
+  }
+  // For the grown-ups page: each question of one try, right or not, with the right answer. A try keeps
+  // only the WRONG choices tapped (never a right one, so the save holds no answer key), and only on the
+  // device the quiz was taken on (the Sheet has no column for it), so `picked` can be null. A try saved before quizzes drew questions (qs null) asked the whole book in order.
+  function answerOf(bank, book, qi){
+    var q = book.questions[qi]; if (!q) return null;
+    for (var i = 0; i < q.c.length; i++) if (isRight(bank, book, qi, q.c[i])) return q.c[i];
+    return null;
+  }
+  function review(bank, book, t){
+    var qs = t.qs ? String(t.qs).split(',').map(Number) : book.questions.map(function(q, i){ return i; }), m = String(t.marks || '');
+    return qs.map(function(qi, j){
+      var q = book.questions[qi];
+      return {q: q ? q.q : '(this question is no longer in the book)', right: m.charAt(j) === '1', answer: q ? answerOf(bank, book, qi) : null,
+        picked: t.picks && t.picks[j] != null ? t.picks[j] : null};
+    });
   }
   // The average uses each book's FIRST try: that's the read-once check. Retakes after rereading would hide a too-hard book.
   function summary(s, rid){
@@ -383,7 +412,7 @@ var HomeAR = (function(){
   }
   return {RULES: RULES, COLS: COLS, setClock: setClock, fnv: fnv, key: key, isRight: isRight, passMark: passMark,
     needToPass: needToPass, newState: newState, upgrade: upgrade, addReader: addReader, reader: reader, setReaderPin: setReaderPin, readerPinOk: readerPinOk, triesFor: triesFor,
-    canTake: canTake, quizSize: quizSize, draw: draw, grade: grade, record: record, summary: summary,
+    canTake: canTake, quizSize: quizSize, draw: draw, grade: grade, record: record, summary: summary, answerOf: answerOf, review: review,
     parseSheetLink: parseSheetLink, readerId: readerId, padPin: padPin, applyUsers: applyUsers, applyResults: applyResults, rescore: rescore, sheetRow: sheetRow};
 })();
 if (typeof module !== 'undefined') module.exports = HomeAR;
@@ -539,14 +568,24 @@ if (typeof module !== 'undefined') module.exports = HomeAR;
     $('gateErr').textContent = 'That PIN isn\'t right.';
   }
   function pinForgot(){ S.pin = null; S.pinResetOn = new Date().toISOString(); save(); gate(); }
+  // A fold is a tap-to-open section. What's open stays open when the page redraws (a sync, a PIN change)
+  // until the page is reloaded; everything starts closed so the page stays short.
+  var OPEN = {};
+  function fold(k, cls){
+    var d = el('details', {'class': cls, 'data-fold': k}); if (OPEN[k]) d.open = true;
+    d.addEventListener('toggle', function(){ if (d.open) OPEN[k] = true; else delete OPEN[k]; });
+    return d;
+  }
   function grown(){
     var note = $('pinResetNote'); note.classList.toggle('hide', !S.pinResetOn);
     if (S.pinResetOn) note.textContent = 'The PIN was reset on ' + S.pinResetOn.slice(0, 10) + ' with "Forgot the PIN". If that wasn\'t you, someone else has seen this page.';
     var cards = $('readerCards'); cards.innerHTML = '';
     if (!S.readers.length) cards.appendChild(el('p', {'class': 'muted'}, 'No readers yet. Add one below.'));
     S.readers.forEach(function(r){
-      var sm = E.summary(S, r.id), c = el('div', {'class': 'card stack'});
-      c.appendChild(el('h3', null, r.label));
+      var sm = E.summary(S, r.id), c = fold('r|' + r.id, 'card stack reader');
+      var head = el('summary'); head.appendChild(el('h3', null, r.label));
+      head.appendChild(el('span', {'class': 'muted'}, pts(sm.points) + ' points · ' + (sm.avg === null ? 'no quizzes yet' : 'first-try average ' + pct(sm.avg)) + ' · ' + sm.tries + (sm.tries === 1 ? ' try' : ' tries')));
+      c.appendChild(head);
       var avgLine = sm.avg === null ? 'No quizzes yet.' : 'First-try average ' + pct(sm.avg) + ' over ' + sm.books + (sm.books === 1 ? ' book' : ' books') + ': ' + (sm.atGoal ? 'at or above the 85% line.' : 'under the 85% line. Try easier books for a while.');
       c.appendChild(el('p', null, avgLine + ' Points ' + pts(sm.points) + ', ' + sm.passedBooks + ' passed, ' + sm.tries + (sm.tries === 1 ? ' try.' : ' tries.')));
       var z = el('div', {'class': 'row'});
@@ -568,12 +607,35 @@ if (typeof module !== 'undefined') module.exports = HomeAR;
       var pm = el('span', {'class': 'muted', 'aria-live': 'polite'});
       pr.appendChild(pm);
       c.appendChild(pr);
-      var mt = E.triesFor(S, r.id);
-      mt.slice().reverse().forEach(function(t){
-        var b = bookById(t.book), item = el('div', {'class': 'try'});
-        item.appendChild(el('p', null, t.when.slice(0, 10) + ' · ' + (b ? b.title : t.book) + ', try ' + t.n + ': ' + t.right + ' of ' + t.total + ' (' + pct(t.pct) + '), ' + (t.passed ? 'passed' : 'not passed') + ', ' + pts(t.points) + ' points'));
-        if (t.tell) item.appendChild(el('p', {'class': 'muted'}, 'Told: ' + t.tell));
-        c.appendChild(item);
+      // Quizzes, grouped by book (newest book first); each try opens to show every question.
+      var mt = E.triesFor(S, r.id), byBook = {}, order = [];
+      mt.slice().reverse().forEach(function(t){ if (!byBook[t.book]){ byBook[t.book] = []; order.push(t.book); } byBook[t.book].push(t); });
+      if (order.length) c.appendChild(el('h4', null, 'Quizzes'));
+      order.forEach(function(bid){
+        var b = bookById(bid), ts = byBook[bid], best = ts.reduce(function(a, t){ return t.pct > a.pct ? t : a; }, ts[0]);
+        var bf = fold('b|' + r.id + '|' + bid, 'bookfold'), bs = el('summary');
+        bs.appendChild(el('strong', null, b ? b.title : bid));
+        bs.appendChild(el('span', {'class': 'muted'}, ' · ' + ts.length + (ts.length === 1 ? ' try' : ' tries') + ' · best ' + best.right + ' of ' + best.total + (ts.some(function(t){ return t.passed; }) ? ' · passed' : ' · not passed yet')));
+        bf.appendChild(bs);
+        ts.forEach(function(t){
+          var tf = fold('t|' + t.id, 'tryfold'), s2 = el('summary');
+          s2.textContent = t.when.slice(0, 10) + ' · try ' + t.n + ': ' + t.right + ' of ' + t.total + ' (' + pct(t.pct) + '), ' + (t.passed ? 'passed' : 'not passed') + ', ' + pts(t.points) + ' points';
+          tf.appendChild(s2);
+          if (b){
+            var ol = el('ol', {'class': 'review'});
+            E.review(BANK, b, t).forEach(function(x){
+              var li = el('li', {'class': x.right ? 'ok' : 'miss'});
+              li.appendChild(el('p', {'class': 'rq'}, (x.right ? '✓ ' : '✗ ') + x.q));
+              if (!x.right && x.picked !== null) li.appendChild(el('p', null, 'Picked: ' + x.picked));
+              if (x.answer !== null) li.appendChild(el('p', {'class': x.right ? 'muted' : ''}, 'Right answer: ' + x.answer));
+              ol.appendChild(li);
+            });
+            tf.appendChild(ol);
+          } else tf.appendChild(el('p', {'class': 'muted'}, 'This book is no longer on the shelf, so its questions can\'t be shown.'));
+          if (t.tell) tf.appendChild(el('p', {'class': 'muted'}, 'Told: ' + t.tell));
+          bf.appendChild(tf);
+        });
+        c.appendChild(bf);
       });
       var rm = el('button', {'class': 'btn small'}, 'Remove ' + r.label + ' and their quizzes');
       rm.onclick = function(){ if (rm.dataset.armed){ S.readers = S.readers.filter(function(x){ return x.id !== r.id; }); S.tries = S.tries.filter(function(t){ return t.rid !== r.id; }); save(); grown(); } else { rm.dataset.armed = '1'; rm.textContent = 'Tap again to remove for good'; } };
@@ -664,7 +726,7 @@ if (typeof module !== 'undefined') module.exports = HomeAR;
   $('loadFile').onchange = function(){ if (this.files[0]) loadBackup(this.files[0]); this.value = ''; };
   $('pinChange').onclick = function(){ var v = $('newPin').value.trim(); if (!/^\d{4,8}$/.test(v)){ $('pinMsg').textContent = 'Use 4 to 8 digits.'; return; } S.pin = E.fnv('pin|' + v); S.pinResetOn = null; save(); $('newPin').value = ''; $('pinMsg').textContent = 'PIN changed.'; };
   window.addEventListener('online', function(){ sync(); });
-  window.HomeARApp = {state: function(){ return S; }, current: function(){ return cur; }};
+  window.HomeARApp = {state: function(){ return S; }, current: function(){ return cur; }, redraw: function(){ redraw(); }};
   catalog(); sync();
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
 })();
