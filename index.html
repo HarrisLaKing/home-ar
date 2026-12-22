@@ -872,11 +872,22 @@ if (typeof module !== 'undefined') module.exports = HomeAR;
     var guest = !!(window.FH && FH.guest()), who = S.readers;
     if (guest) { var g = S.readers.filter(function(r){ return r.label === 'Guest'; })[0] || E.addReader(S, 'Guest'); who = g ? [g] : []; }
     $('guestBtn').classList.toggle('hide', guest || !window.FH);
-    who.forEach(function(r){ var x = el('button', {'class': 'pick', 'data-reader': r.id}, r.label); x.onclick = function(){ r.pin ? readerGate(r.id) : go(r.id); }; list.appendChild(x); });
+    who.forEach(function(r){ var x = el('button', {'class': 'pick', 'data-reader': r.id}, r.label); x.onclick = function(){ enter(r); }; list.appendChild(x); });
     $('whoEmpty').classList.toggle('hide', S.readers.length > 0);
     show('who');
   }
   function go(rid){ cur.mode === 'mine' ? mine(rid) : ready(rid); }
+  // A Family Hub kid with a PIN types the same PIN here, checked by the Sheet (the Users tab carries no PINs:
+  // its answer is public). Offline, a kid can still take a quiz; the scores page needs the PIN.
+  function hubKid(r){ return FH.kids().filter(function(k){ return E.readerId(k.name) === r.id; })[0]; }
+  function enter(r, asked){
+    if (!window.FH || FH.guest() || !r.sheet) return r.pin ? readerGate(r.id) : go(r.id);
+    if (!FH.last() && !asked && navigator.onLine){ var again = function(){ enter(r, true); }; FH.state().then(again, again); return; }
+    var k = hubKid(r), ses = FH.session();
+    if (!k || !k.hasPin) return r.pin ? readerGate(r.id) : go(r.id);
+    if ((ses && ses.id === k.id) || (!navigator.onLine && cur.mode !== 'mine')) return go(r.id);
+    FH.askPin(k, function(ok){ if (ok) go(r.id); });
+  }
   function readerGate(rid){
     cur.gateRid = rid;
     $('rgateTitle').textContent = 'Hi, ' + E.reader(S, rid).label + '!';
@@ -1153,6 +1164,7 @@ if (typeof module !== 'undefined') module.exports = HomeAR;
   window.addEventListener('online', function(){ sync(); });
   window.HomeARApp = {state: function(){ return S; }, current: function(){ return cur; }, redraw: function(){ redraw(); }};
   catalog(); sync();
+  if (window.FH && !FH.guest() && FH.url()) FH.state().catch(function(){});   // who has a PIN, fresh for the reader list
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
 })();
 </script>
